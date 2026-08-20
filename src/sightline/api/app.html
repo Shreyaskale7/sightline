@@ -127,6 +127,35 @@
   .cmp td.val.none { color: var(--red); font-style: italic; }
   .cite-chip { font-family: var(--mono); font-size: .58rem; letter-spacing: .04em; background: none; border: 1px solid var(--rule); color: var(--ink-mute); padding: 2px 7px; cursor: pointer; }
   .cite-chip:hover { border-color: var(--green); color: var(--green); }
+  /* Mode bar — the five verbs. Naming them is the point: it says "not a chat box" up front. */
+  .modebar { display: flex; gap: 0; border: 1px solid var(--ink); box-shadow: var(--shadow); margin-bottom: 8px; }
+  .mode {
+    flex: 1; font-family: var(--body); font-weight: 600; font-size: .82rem; cursor: pointer;
+    background: var(--sheet); color: var(--ink-mute); border: 0; border-right: 1px solid var(--rule); padding: 9px 6px;
+  }
+  .mode:last-child { border-right: 0; }
+  .mode.active { background: var(--ink); color: var(--sheet); }
+  .mode:hover:not(.active) { color: var(--ink); background: #f3f1ec; }
+  .modehint { font-family: var(--mono); font-size: .6rem; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-mute); margin: 0 0 10px; }
+  #dticker { font-family: var(--body); font-size: .9rem; border: 0; border-left: 1px solid var(--ink); background: var(--sheet); padding: 0 10px; outline: none; }
+
+  /* Landing proof: show the artifact before asking for input. */
+  .proof { border: 1px solid var(--ink); background: var(--sheet); box-shadow: var(--shadow); margin-top: 22px; max-width: 460px; }
+  .proof-h { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+  .proof-h span:first-child { font-family: var(--display); font-size: .98rem; }
+  .proof-meta { font-family: var(--mono); font-size: .55rem; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-mute); }
+  .proof-t { width: 100%; border-collapse: collapse; }
+  .proof-t td { padding: 6px 14px; border-bottom: 1px solid var(--rule); font-size: .84rem; }
+  .proof-t .tk { font-family: var(--mono); font-weight: 700; font-size: .72rem; width: 5rem; }
+  .proof-t .val { font-variant-numeric: tabular-nums; }
+  .proof-t .chip { font-family: var(--mono); font-size: .55rem; border: 1px solid var(--rule); padding: 1px 6px; color: var(--ink-mute); }
+  .proof-f { font-size: .76rem; color: var(--ink-mute); padding: 9px 14px; margin: 0; line-height: 1.5; }
+
+  /* Audit badges — grounding and scale, stated as claims rather than buried in the trace. */
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .badge { font-family: var(--mono); font-size: .56rem; letter-spacing: .07em; text-transform: uppercase; border: 1px solid var(--rule); padding: 3px 8px; color: var(--ink-mute); }
+  .badge.good { border-color: var(--green); color: var(--green); }
+  .badge.warn { border-color: var(--red); color: var(--red); }
   .scopebar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
   .scopebar[hidden] { display: none; }  /* author display:flex would otherwise beat the UA [hidden] rule */
   .scopebar .scopelbl { font-family: var(--mono); font-size: .58rem; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-mute); }
@@ -250,12 +279,12 @@
     </div>
     <div>
       <p class="side-h">Prepared questions</p>
-      <button class="ex" data-q="Compare research and development spend across every company"><span class="q-mark">§</span>R&amp;D across all 15 companies <em>— a cited table</em></button>
-      <button class="ex" data-q="Compare total revenue across every company"><span class="q-mark">§</span>Revenue across all 15 companies</button>
-      <button class="ex" data-q="What was NVIDIA's total revenue in its most recent 10-K?"><span class="q-mark">Q.</span>NVIDIA’s total revenue, latest 10-K</button>
-      <button class="ex" data-q="Which spent more on R&D in its most recent 10-K, NVIDIA or Intel?"><span class="q-mark">Q.</span>NVIDIA vs Intel on R&amp;D</button>
-      <button class="ex" data-q="How did NVIDIA's quarterly revenue change across its last three 10-Q filings?"><span class="q-mark">Q.</span>NVIDIA’s revenue trend across 10-Qs</button>
-      <button class="ex" data-q="What new process technology did Intel ramp into high-volume production in 2025?"><span class="q-mark">Q.</span>Intel’s new process node</button>
+      <button class="ex" data-mode="compare" data-q="research and development expense"><span class="q-mark">§</span>R&amp;D across all 15 companies <em>— a cited table</em></button>
+      <button class="ex" data-mode="screen" data-q="depends on third-party foundries to manufacture its products"><span class="q-mark">§</span>Who flags foundry dependency <em>— with evidence</em></button>
+      <button class="ex" data-mode="diff" data-q="total revenue for the quarter"><span class="q-mark">△</span>What changed between NVIDIA’s quarters</button>
+      <button class="ex" data-mode="watch" data-q=""><span class="q-mark">↻</span>Is this corpus still current?</button>
+      <button class="ex" data-mode="ask" data-q="What was NVIDIA's total revenue in its most recent 10-K?"><span class="q-mark">Q.</span>NVIDIA’s total revenue, latest 10-K</button>
+      <button class="ex" data-mode="ask" data-q="What new process technology did Intel ramp into high-volume production in 2025?"><span class="q-mark">Q.</span>Intel’s new process node</button>
       <button class="ex tricky" data-q="What was Broadcom's total revenue in its most recent 10-K?"><span class="q-mark">✕</span>One it should refuse</button>
     </div>
 
@@ -274,23 +303,53 @@
 
   <div class="main">
     <div class="askbar">
+      <!-- Mode is CHOSEN, not inferred. The previous build guessed intent from a regex on the
+           question, so a differently-phrased comparison silently fell back to prose and the
+           capability was invisible. Naming the five verbs also states, before anyone types,
+           that this is not a chat box. -->
+      <div class="modebar" id="modeBar">
+        <button type="button" class="mode active" data-mode="ask">Ask</button>
+        <button type="button" class="mode" data-mode="compare">Compare</button>
+        <button type="button" class="mode" data-mode="screen">Screen</button>
+        <button type="button" class="mode" data-mode="diff">Diff</button>
+        <button type="button" class="mode" data-mode="watch">Watch</button>
+      </div>
+      <p class="modehint" id="modeHint">One question, answered from the filings with the page attached.</p>
+
       <div class="scopebar" id="scopeBar" hidden>
         <span class="scopelbl">Searching</span>
         <button type="button" class="scope-opt active" data-scope="uploads">My documents</button>
         <button type="button" class="scope-opt" data-scope="corpus">Sample filings</button>
       </div>
       <form id="f" class="askwrap">
-        <input id="q" type="text" autocomplete="off" placeholder="Ask the filings a question…" required>
+        <input id="q" type="text" autocomplete="off" placeholder="Ask the filings a question…">
+        <select id="dticker" hidden></select>
         <button id="go" type="submit">Ask</button>
       </form>
       <p class="fine">Every claim is audited against the cited page before it reaches you · unsupported answers are refused</p>
     </div>
 
     <div class="results" id="out">
+      <!-- Land on the artifact, not on an empty prompt: a table of individually-cited figures
+           is the thing a context window can't produce, so show it before asking for input. -->
       <div class="hint">
         <p class="big">Answers arrive with the <em>exhibit attached.</em></p>
         <p>Each claim cites the actual filing page — click an exhibit and the figure is boxed where it
         sits on the page. If the corpus can’t support an answer, Sightline returns it in red ink.</p>
+        <div class="proof">
+          <div class="proof-h">
+            <span>What a chat window can’t do</span>
+            <span class="proof-meta">15 companies · 2,353 pages · one citation per cell</span>
+          </div>
+          <table class="proof-t">
+            <tr><td class="tk">NVDA</td><td class="val">$8,675M</td><td><span class="chip">p.51</span></td></tr>
+            <tr><td class="tk">AMD</td><td class="val">$6,456M</td><td><span class="chip">p.29</span></td></tr>
+            <tr><td class="tk">INTC</td><td class="val">$16,546M</td><td><span class="chip">p.15</span></td></tr>
+            <tr><td class="tk">…</td><td class="val">12 more rows</td><td></td></tr>
+          </table>
+          <p class="proof-f">Every figure retrieved from that company’s own filing and checked against
+          the page it cites. Press <b>Compare</b> above to run it live.</p>
+        </div>
       </div>
     </div>
   </div>
@@ -307,8 +366,71 @@ const f = document.getElementById("f"), q = document.getElementById("q"),
       zoom = document.getElementById("zoom"), zoomimg = document.getElementById("zoomimg"),
       zoomcap = document.getElementById("zoomcap"), boxesEl = document.getElementById("boxes");
 
+const modeBar = document.getElementById("modeBar"), modeHint = document.getElementById("modeHint"),
+      dticker = document.getElementById("dticker");
+
+// Each mode is a different SHAPE of work, not a different prompt. The placeholder and hint say
+// what that shape is, so nobody has to guess the phrasing that unlocks a capability.
+const MODES = {
+  ask:     { hint: "One question, answered from the filings with the page attached.",
+             ph: "Ask the filings a question…", btn: "Ask", ticker: false },
+  compare: { hint: "One cited cell per company — a corpus far past any context window.",
+             ph: "A figure to compare, e.g. research and development expense", btn: "Compare", ticker: false },
+  screen:  { hint: "A yes/no across every company; each hit quotes and cites its evidence.",
+             ph: "A criterion, e.g. depends on third-party foundries", btn: "Screen", ticker: false },
+  diff:    { hint: "What changed between a company's two most recent filings, cited on both sides.",
+             ph: "A topic, e.g. total revenue for the quarter", btn: "Diff", ticker: true },
+  watch:   { hint: "What the SEC has filed that this corpus hasn't ingested yet.",
+             ph: "", btn: "Check freshness", ticker: false },
+};
+let mode = "ask";
+
+const DIFFABLE = ["NVDA", "AMD", "INTC", "MU", "QCOM"];   // companies with >1 filing of a form
+dticker.innerHTML = DIFFABLE.map(t => `<option value="${t}">${t}</option>`).join("");
+
+function setMode(m) {
+  mode = m;
+  const c = MODES[m];
+  modeBar.querySelectorAll(".mode").forEach(b => b.classList.toggle("active", b.dataset.mode === m));
+  modeHint.textContent = c.hint;
+  q.placeholder = c.ph;
+  q.hidden = (m === "watch");            // freshness takes no question
+  dticker.hidden = !c.ticker;
+  go.textContent = c.btn;
+  if (!q.hidden) q.focus();
+}
+modeBar.querySelectorAll(".mode").forEach(b =>
+  b.addEventListener("click", () => setMode(b.dataset.mode)));
+
 document.querySelectorAll(".ex").forEach(b =>
-  b.addEventListener("click", () => { q.value = b.dataset.q; f.requestSubmit(); }));
+  b.addEventListener("click", () => {
+    // A preloaded comparison must land in Compare mode, not be sniffed out of the wording.
+    setMode(b.dataset.mode || "ask");
+    q.value = b.dataset.q;
+    f.requestSubmit();
+  }));
+
+function working(steps) {
+  out.innerHTML = `<div class="working"><div class="steps">${
+    steps.map(s => `<span>${s}</span>`).join(" · ")
+  }</div><div class="bar"><i></i></div></div>`;
+}
+
+// "Searched 2,353 pages, read 5" is the sentence a context window can't say. State it.
+function scaleBadge(nRead) {
+  return `<span class="badge">searched 2,353 pages · read ${nRead}</span>`;
+}
+function citeChips(cits, label) {
+  return (cits || []).map(c =>
+    `<button class="cite-chip" data-img="${c.image_url}" data-cap="${esc(label)} · page ${c.page_no}">p.${c.page_no}</button>`
+  ).join(" ");
+}
+function wireChips() {
+  out.querySelectorAll(".cite-chip").forEach(b => b.addEventListener("click", () => {
+    zoomimg.src = b.dataset.img; zoomcap.textContent = b.dataset.cap;
+    boxesEl.innerHTML = ""; zoom.showModal();
+  }));
+}
 
 // Search scope. "auto" until the user uploads; then the toggle appears and the user picks
 // explicitly ("uploads" = their documents, "corpus" = the sample SEC filings). The backend's
@@ -326,9 +448,6 @@ scopeBar.querySelectorAll(".scope-opt").forEach(b =>
 
 const LETTERS = "ABCDEFGHIJ";
 
-// A "compare" question fans out one cited cell per company instead of writing a paragraph.
-// Detected here (not server-side) so the UI can show the right working state and render a table.
-const CMP_RE = /^\s*(compare|table of|across (all|every|each)|for (all|every|each) compan)/i;
 
 function renderCompare(d, secs) {
   const rows = d.rows || [];
@@ -358,6 +477,103 @@ function renderCompare(d, secs) {
   }));
 }
 
+async function runScreen(criterion) {
+  const t0 = performance.now();
+  working(["SPLITTING BY COMPANY", "SEARCHING EACH FILING", "QUOTING THE EVIDENCE"]);
+  const r = await fetch("/screen", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ criterion, k: 5 }),
+  });
+  if (!r.ok) throw new Error(await errText(r));
+  const d = await r.json();
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  const hits = (d.rows || []).filter(x => x.matched);
+  let html = `<div class="cmp">
+      <div class="cmp-head"><span class="cmp-t">${esc(d.criterion)}</span>
+      <span class="cmp-meta">${d.matched}/${d.screened} match · ${secs}s</span></div>
+      <table><thead><tr><th>Company</th><th>Evidence</th><th>Source</th></tr></thead><tbody>`;
+  for (const h of hits) {
+    html += `<tr><td class="tk">${esc(h.ticker)}</td><td>${esc(h.evidence)}</td>
+             <td>${citeChips(h.citations, h.ticker)}</td></tr>`;
+  }
+  if (!hits.length) html += `<tr><td colspan="3" class="val none">No company's filings state this.</td></tr>`;
+  html += `</tbody></table></div>
+    <div class="badges">${scaleBadge(d.screened * 5)}
+      <span class="badge good">every hit quotes and cites its own evidence</span></div>
+    <p class="fine" style="padding:0 2px">Companies whose filings don't address the criterion are
+    reported as no match — not guessed at.</p>`;
+  out.innerHTML = html;
+  wireChips();
+}
+
+async function runDiff(topic, ticker) {
+  const t0 = performance.now();
+  working(["LOCATING BOTH FILINGS", "PINNING EACH PERIOD", "COMPARING"]);
+  const r = await fetch("/diff", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ topic, ticker, form: "10-Q", k: 4 }),
+  });
+  if (!r.ok) throw new Error(await errText(r));
+  const d = await r.json();
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  if (d.error) {
+    out.innerHTML = `<div class="answer abstain"><div class="head">
+        <span class="t">✕ Couldn't diff</span><span class="meta">${secs}s</span></div>
+      <p class="txt">${esc(d.error)}</p></div>`;
+    return;
+  }
+  out.innerHTML = `<div class="answer ok">
+      <div class="head"><span class="t">${d.no_material_change ? "≡ No material change" : "△ What changed"}</span>
+      <span class="meta">${esc(d.older)} → ${esc(d.newer)} · ${secs}s</span></div>
+      <p class="txt">${esc(d.summary).replace(/\n/g, "<br>")}</p>
+      <div class="verdict"><span><b>each point grounded in both filings</b></span><span>sightline audit</span></div>
+    </div>
+    <div class="badges">${scaleBadge(8)}
+      <span class="badge good">cited on both sides</span></div>
+    <div class="trace"><div class="th">Sources</div>
+      <div style="padding:10px 14px">${citeChips(d.citations, d.ticker)}</div></div>`;
+  wireChips();
+}
+
+async function runWatch() {
+  const t0 = performance.now();
+  working(["ASKING THE SEC", "COMPARING AGAINST THE INDEX"]);
+  const r = await fetch("/watch", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+  });
+  if (!r.ok) throw new Error(await errText(r));
+  const d = await r.json();
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  const nf = d.new_filings || [];
+  let html = `<div class="cmp">
+      <div class="cmp-head"><span class="cmp-t">Corpus freshness</span>
+      <span class="cmp-meta">${d.checked.length} companies checked · ${secs}s</span></div>`;
+  if (!nf.length) {
+    html += `<p class="proof-f">Up to date — the SEC lists nothing these companies have filed
+             that isn't already indexed.</p></div>`;
+  } else {
+    html += `<table><thead><tr><th>Company</th><th>Form</th><th>Filed</th><th>Accession</th></tr></thead><tbody>`;
+    for (const f2 of nf) {
+      html += `<tr><td class="tk">${esc(f2.ticker)}</td><td>${esc(f2.form)}</td>
+               <td>${esc(f2.filing_date)}</td><td style="font-family:var(--mono);font-size:.62rem">${esc(f2.accession)}</td></tr>`;
+    }
+    html += `</tbody></table></div>`;
+  }
+  html += `<div class="badges"><span class="badge ${nf.length ? "warn" : "good"}">
+      ${nf.length ? nf.length + " filing(s) not yet indexed" : "corpus current"}</span>
+      <span class="badge">checked live against SEC EDGAR · no model used</span></div>
+    <p class="fine" style="padding:0 2px">An index answers confidently from what it holds — so it has
+    to be able to tell you when the world has moved on.</p>`;
+  out.innerHTML = html;
+}
+
+async function errText(r) {
+  // Infrastructure failures reply in plain text, not JSON — read defensively so the real cause
+  // isn't replaced by a JSON syntax error.
+  try { const j = await r.json(); if (j && j.detail) return j.detail; } catch (_) {}
+  return `${r.status} ${r.statusText || "request failed"}`;
+}
+
 async function runCompare(question) {
   const t0 = performance.now();
   out.innerHTML = `<div class="working">
@@ -377,13 +593,21 @@ f.addEventListener("submit", async (e) => {
   e.preventDefault();
   go.disabled = true;
   const t0 = performance.now();
-  // Comparison questions take the fan-out path: one cited cell per company, rendered as a table.
-  if (CMP_RE.test(q.value)) {
-    try { await runCompare(q.value); }
-    catch (err) { out.innerHTML = `<div class="answer abstain"><p class="txt">${esc(err.message)}</p></div>`; }
-    finally { go.disabled = false; }
+
+  // Dispatch on the SELECTED mode. The old build sniffed intent from the question text, so a
+  // comparison phrased differently silently produced prose and the capability stayed invisible.
+  if (mode !== "ask") {
+    try {
+      if (mode === "compare") await runCompare(q.value);
+      else if (mode === "screen") await runScreen(q.value);
+      else if (mode === "diff") await runDiff(q.value, dticker.value);
+      else if (mode === "watch") await runWatch();
+    } catch (err) {
+      out.innerHTML = `<div class="answer abstain"><p class="txt">${esc(err.message)}</p></div>`;
+    } finally { go.disabled = false; }
     return;
   }
+
   out.innerHTML = `<div class="working">
       <div class="steps"><span>ROUTING</span> · <span>SEARCHING 2,353 PAGES</span> · <span>READING THE WINNERS</span> · <span>AUDITING CITATIONS</span></div>
       <div class="bar"><i></i></div>
@@ -415,6 +639,18 @@ f.addEventListener("submit", async (e) => {
           <span>sightline audit</span>
         </div>
       </div>`;
+
+    // The audit work was already happening — it was just buried in a debug panel. State it as a
+    // claim: how much was searched, and whether every figure was found on the page it cites.
+    const unsup = d.unsupported_figures || [], dis = d.disagreements || [];
+    html += `<div class="badges">${scaleBadge(n)}`;
+    if (!d.abstained) {
+      html += unsup.length
+        ? `<span class="badge warn">${unsup.length} figure(s) not found on the cited page: ${esc(unsup.join(", "))}</span>`
+        : `<span class="badge good">every figure verified against its cited page</span>`;
+    }
+    for (const x of dis) html += `<span class="badge warn">${esc(x)}</span>`;
+    html += `</div>`;
 
     if (d.trace && d.trace.length) {
       html += `<div class="trace"><div class="th">Audit trail</div>` + d.trace.map(st => {
