@@ -55,6 +55,42 @@ def _get_retriever():
     return _retriever
 
 
+_archive_singleton = None
+
+
+def _archive():
+    """One archive client, built lazily — importing must never require cloud credentials."""
+    global _archive_singleton
+    if _archive_singleton is None:
+        from ..uploads_archive import UploadArchive
+
+        _archive_singleton = UploadArchive()
+    return _archive_singleton
+
+
+def _restore_uploads_target() -> None:
+    """Bring previously-uploaded documents back after a restart.
+
+    A container's filesystem doesn't survive scale-to-zero, so without this an upload is a
+    session rather than a document. Runs under the query lock because indexing shares the
+    retriever's embedded-Qdrant client.
+    """
+    try:
+        from ..config import settings
+        from ..ingest.store import MetadataStore
+        from ..uploads_archive import restore_uploads
+
+        if not _archive().enabled:
+            return
+        with _query_lock:
+            retriever = _get_retriever()
+            with MetadataStore(settings.data_dir / "sightline.db") as store:
+                restore_uploads(store, Path(settings.data_dir),
+                                retriever.index_pages, archive=_archive())
+    except Exception as e:  # never let restore break startup
+        print(f"[uploads-archive] restore skipped: {type(e).__name__}: {e}")
+
+
 def _warmup_target() -> None:
     try:
         # A real dummy query forces EVERY lazy model to load now (the embedder AND the
@@ -66,11 +102,21 @@ def _warmup_target() -> None:
         print(f"[warmup] skipped: {e}")
 
 
+def _boot_target() -> None:
+    # Warm first so the models are loaded, then restore: restoring indexes pages, which needs
+    # the retriever anyway, and a user arriving mid-restore still gets a warm corpus.
+    _warmup_target()
+    _restore_uploads_target()
+
+
 @app.on_event("startup")
 def _warmup() -> None:
-    """Load the models in the background at boot so the first real query is warm (~5s), not
-    cold (~27s incl. model load). Non-blocking: the server accepts connections immediately."""
-    threading.Thread(target=_warmup_target, daemon=True).start()
+    """Load the models and bring back archived uploads, in the background at boot.
+
+    Non-blocking: the server accepts connections immediately. Warmup keeps the first real query
+    at ~5s instead of ~27s; restore is what makes an uploaded document outlive the container
+    that received it."""
+    threading.Thread(target=_boot_target, daemon=True).start()
 
 
 class QueryRequest(BaseModel):
@@ -171,6 +217,9 @@ async def upload(files: list[UploadFile]) -> UploadResponse:
                     indexed = _get_retriever().index_pages(
                         list(store.iter_pages_for(filing.accession))
                     )
+                    # Archive the PDF so the document outlives this container. Everything else
+                    # (text, page images, vectors) is derived from it and rebuilt on restore.
+                    _archive().save(filing.accession, filename, data)
                     docs.append(UploadedDoc(
                         filename=filename, label=filing.ticker, accession=filing.accession,
                         pages=len(pages), indexed=indexed,
