@@ -33,6 +33,10 @@ _MODEL_NAME = "BAAI/bge-small-en-v1.5"  # 384-dim, strong for its size, CPU-frie
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 # Stable namespace so a page's point id is deterministic -> re-indexing is idempotent.
 _ID_NS = uuid.UUID("00000000-0000-0000-0000-0000515111e0")  # "sightline"-ish, arbitrary but fixed
+# Units embedded per batch. Bounds peak memory during ingestion: a large upload is processed in
+# fixed-size pieces instead of all at once, which is what keeps a memory-capped serving container
+# alive when someone uploads a full 10-K.
+_INDEX_BATCH = 96
 
 
 @dataclass
@@ -147,26 +151,37 @@ class TextRetriever:
         else:
             units = [(p, 0, p.text) for p in pages]
 
-        vectors = self._embed_passages([t for _, _, t in units])
-        self._dim = len(vectors[0])
-        self._ensure_collection(self._dim)
-
-        points = [
-            PointStruct(
-                id=str(uuid.uuid5(_ID_NS, f"{p.accession}#{p.page_no}#c{i}")) if self.chunked
-                else _point_id(p.accession, p.page_no),
-                vector=vec,
-                payload={
-                    "accession": p.accession,
-                    "page_no": p.page_no,
-                    "ticker": getattr(p, "ticker", ""),
-                    "form": getattr(p, "form", ""),
-                },
+        # Embed and upsert in batches rather than materializing every vector at once. A 124-page
+        # 10-K becomes ~600 windows, and embedding them in a single call — on top of the models
+        # already resident — was enough to push a 4 GiB serving container past its limit and get
+        # it OOM-killed mid-upload. Batching keeps peak memory flat in the size of the document,
+        # so ingestion cost scales with the batch, not with the file.
+        written = 0
+        for start in range(0, len(units), _INDEX_BATCH):
+            batch = units[start : start + _INDEX_BATCH]
+            vectors = self._embed_passages([t for _, _, t in batch])
+            if self._dim is None:
+                self._dim = len(vectors[0])
+                self._ensure_collection(self._dim)
+            self._client.upsert(
+                self.collection,
+                points=[
+                    PointStruct(
+                        id=str(uuid.uuid5(_ID_NS, f"{p.accession}#{p.page_no}#c{i}"))
+                        if self.chunked else _point_id(p.accession, p.page_no),
+                        vector=vec,
+                        payload={
+                            "accession": p.accession,
+                            "page_no": p.page_no,
+                            "ticker": getattr(p, "ticker", ""),
+                            "form": getattr(p, "form", ""),
+                        },
+                    )
+                    for (p, i, _), vec in zip(batch, vectors)
+                ],
             )
-            for (p, i, _), vec in zip(units, vectors)
-        ]
-        self._client.upsert(self.collection, points=points)
-        return len(points)
+            written += len(batch)
+        return written
 
     def retrieve(self, query: str, k: int = 5, query_filter: object | None = None) -> list[Hit]:
         """Return the top-k pages for a query, best first.

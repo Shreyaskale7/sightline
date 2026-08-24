@@ -720,7 +720,10 @@ uplFile.addEventListener("change", async () => {
     let d = null;
     try { d = await r.json(); } catch (_) { d = null; }
     if (!r.ok) {
-      throw new Error((d && d.detail) || `${r.status} ${r.statusText || "upload failed"} — the document may be too large; try a smaller PDF.`);
+      // Don't guess at the cause. A 500/503 here is a server-side failure, not necessarily the
+      // user's file — telling someone their perfectly valid 10-K is "too large" sends them off
+      // fixing the wrong thing.
+      throw new Error((d && d.detail) || `${r.status} ${r.statusText || "upload failed"} — the server couldn't finish indexing this document. Try again in a moment.`);
     }
     if (!d) throw new Error("The server returned an unreadable response.");
 
