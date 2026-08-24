@@ -54,6 +54,13 @@ _DIFF_PROMPT = DIFF_V1.text
 
 _MAX_IMAGE_WIDTH = 1024  # downscale before sending: filings stay legible, tokens stay sane
 
+# Room for the answer AND whatever the model spends thinking first. Reasoning models emit hidden
+# reasoning tokens against the same budget, and a vague question can cost hundreds of them — a
+# 500-token cap was being consumed entirely by reasoning, so the model never emitted its answer,
+# returned zero citations, and the verifier (correctly) forced an abstention. The user saw
+# "I don't know" for a question the document plainly answered.
+_MAX_ANSWER_TOKENS = 1600
+
 
 class PageLike(Protocol):
     """Anything with page identity + text (e.g. ingest.store.StoredPage)."""
@@ -177,7 +184,7 @@ class Answerer:
         with span("answer", model=self.model, n_pages=len(pages)) as s:
             resp = self._client.messages.create(
                 model=self.model,
-                max_tokens=500,
+                max_tokens=_MAX_ANSWER_TOKENS,
                 messages=[{"role": "user", "content": prompt}],
             )
             result = parse_answer(resp.content[0].text)
@@ -317,7 +324,7 @@ class Answerer:
         with span("answer_visual", model=model, n_images=min(len(pages), max_images)) as s:
             resp = self._client.messages.create(
                 model=model,
-                max_tokens=500,
+                max_tokens=_MAX_ANSWER_TOKENS,
                 messages=[{"role": "user", "content": content}],
             )
             result = parse_answer(resp.content[0].text)

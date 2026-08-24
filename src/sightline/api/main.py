@@ -159,6 +159,53 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/stats")
+def stats() -> dict:
+    """What this instance actually holds — corpus, uploads, and index sizes.
+
+    Exists because "why did that question find nothing?" is otherwise unanswerable from outside:
+    an empty result looks identical whether the document was never indexed, was indexed into a
+    different collection, or simply didn't match. Needs no model, so it works when quota is spent.
+    """
+    from ..config import settings
+    from ..ingest.store import MetadataStore
+
+    out: dict = {"model": settings.llm_model, "uploads_bucket": settings.uploads_bucket}
+    try:
+        with MetadataStore(settings.data_dir / "sightline.db") as store:
+            rows = store._conn.execute(
+                "SELECT form, COUNT(*) n FROM filings GROUP BY form"
+            ).fetchall()
+            out["filings_by_form"] = {r["form"]: r["n"] for r in rows}
+            out["pages_total"] = store.count_pages()
+            up = store._conn.execute(
+                "SELECT f.accession, f.ticker, COUNT(p.page_no) pages FROM filings f "
+                "LEFT JOIN pages p ON p.accession = f.accession "
+                "WHERE f.form = 'UPLOAD' GROUP BY f.accession"
+            ).fetchall()
+            out["uploads"] = [
+                {"accession": r["accession"], "label": r["ticker"], "pages": r["pages"]}
+                for r in up
+            ]
+    except Exception as e:
+        out["store_error"] = f"{type(e).__name__}: {e}"
+
+    try:
+        r = _get_retriever()
+        out["indexed_chunks"] = r._chunked.count()
+        # How many indexed chunks are actually reachable under the uploads filter — the exact
+        # thing a scoped question searches.
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+        f = Filter(must=[FieldCondition(key="form", match=MatchValue(value="UPLOAD"))])
+        out["indexed_chunks_uploads"] = r._chunked._client.count(
+            r._chunked.collection, count_filter=f
+        ).count
+    except Exception as e:
+        out["index_error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
 @app.get("/", response_class=HTMLResponse)
 def home() -> str:
     """Landing page: what Sightline is, with the real measured numbers."""
