@@ -85,8 +85,11 @@ def _restore_uploads_target() -> None:
         with _query_lock:
             retriever = _get_retriever()
             with MetadataStore(settings.data_dir / "sightline.db") as store:
+                # import_points replays archived vectors directly; the lock is held only for
+                # that fast path, not for a multi-minute re-embed.
                 restore_uploads(store, Path(settings.data_dir),
-                                retriever.index_pages, archive=_archive())
+                                retriever.index_pages, archive=_archive(),
+                                import_points=retriever.import_points)
     except Exception as e:  # never let restore break startup
         print(f"[uploads-archive] restore skipped: {type(e).__name__}: {e}")
 
@@ -264,9 +267,18 @@ async def upload(files: list[UploadFile]) -> UploadResponse:
                     indexed = _get_retriever().index_pages(
                         list(store.iter_pages_for(filing.accession))
                     )
-                    # Archive the PDF so the document outlives this container. Everything else
-                    # (text, page images, vectors) is derived from it and rebuilt on restore.
-                    _archive().save(filing.accession, filename, data)
+                    # Archive the PDF *and* the derived state (page rows + the vectors we just
+                    # computed), so a restart replays them instead of re-embedding — seconds
+                    # rather than minutes for a large filing.
+                    arch = _archive()
+                    if arch.save(filing.accession, filename, data):
+                        from ..uploads_archive import build_bundle
+
+                        arch.save_bundle(
+                            filing.accession,
+                            build_bundle(store, filing.accession, filename,
+                                         _get_retriever().export_points(filing.accession)),
+                        )
                     docs.append(UploadedDoc(
                         filename=filename, label=filing.ticker, accession=filing.accession,
                         pages=len(pages), indexed=indexed,

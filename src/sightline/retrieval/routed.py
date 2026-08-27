@@ -131,6 +131,45 @@ class RoutedRetriever:
             s["reranked_to"] = len(out)
         return out
 
+    def export_points(self, accession: str) -> list[dict]:
+        """Every indexed vector for one filing, as plain dicts.
+
+        Lets an uploaded document be archived *already embedded*. Re-embedding a 124-page filing
+        on a serving CPU takes minutes; replaying stored vectors takes seconds, which is the
+        difference between an upload that comes back after a restart and one that appears to be
+        missing for several minutes.
+        """
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+        flt = Filter(must=[FieldCondition(key="accession", match=MatchValue(value=accession))])
+        out: list[dict] = []
+        offset = None
+        while True:
+            points, offset = self._client.scroll(
+                self._chunked.collection, scroll_filter=flt, limit=256,
+                with_payload=True, with_vectors=True, offset=offset,
+            )
+            for p in points:
+                out.append({"id": str(p.id), "vector": list(p.vector), "payload": dict(p.payload)})
+            if offset is None:
+                return out
+
+    def import_points(self, points: list[dict]) -> int:
+        """Replay archived vectors straight into the index — no embedding model involved."""
+        from qdrant_client.models import PointStruct
+
+        if not points:
+            return 0
+        self._chunked._ensure()          # opens the collection handle without embedding anything
+        self._client.upsert(
+            self._chunked.collection,
+            points=[
+                PointStruct(id=p["id"], vector=p["vector"], payload=p["payload"])
+                for p in points
+            ],
+        )
+        return len(points)
+
     def index_pages(self, pages: list) -> int:
         """Index freshly ingested pages (e.g. an upload) into the chunked collection.
 

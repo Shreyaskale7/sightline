@@ -94,6 +94,43 @@ class UploadArchive:
             print(f"[uploads-archive] list failed: {type(e).__name__}: {e}")
             return []
 
+    def save_bundle(self, accession: str, bundle: dict) -> bool:
+        """Archive the *derived* state — page rows and their vectors — beside the PDF.
+
+        Without this, restoring means re-running ingestion and re-embedding, which on a serving
+        CPU takes minutes for a large filing and blocks the instance while it happens. With it,
+        restoring is a database write plus a vector upsert: seconds, no model involved.
+        """
+        bucket = self._get_bucket()
+        if bucket is None:
+            return False
+        try:
+            import gzip
+            import json
+
+            blob = bucket.blob(f"{_PREFIX}{accession}.json.gz")
+            blob.upload_from_string(
+                gzip.compress(json.dumps(bundle).encode()),
+                content_type="application/gzip",
+            )
+            return True
+        except Exception as e:
+            print(f"[uploads-archive] bundle save failed for {accession}: {type(e).__name__}: {e}")
+            return False
+
+    def fetch_bundle(self, accession: str) -> dict | None:
+        bucket = self._get_bucket()
+        if bucket is None:
+            return None
+        try:
+            import gzip
+            import json
+
+            blob = bucket.blob(f"{_PREFIX}{accession}.json.gz")
+            return json.loads(gzip.decompress(blob.download_as_bytes()).decode())
+        except Exception:
+            return None      # absent bundle is normal for older uploads — caller falls back
+
     def fetch(self, accession: str) -> bytes | None:
         bucket = self._get_bucket()
         if bucket is None:
@@ -106,14 +143,65 @@ class UploadArchive:
             return None
 
 
-def restore_uploads(store, data_dir, index_pages, archive: UploadArchive | None = None) -> int:
-    """Re-ingest archived uploads that this container doesn't hold. Returns how many landed.
+def build_bundle(store, accession: str, filename: str, points: list[dict]) -> dict:
+    """The derived state worth archiving: the filing row, its page text, and its vectors."""
+    row = store._conn.execute(
+        "SELECT accession, cik, ticker, form, filing_date, primary_document "
+        "FROM filings WHERE accession = ?", (accession,)
+    ).fetchone()
+    pages = store._conn.execute(
+        "SELECT page_no, image_path, text FROM pages WHERE accession = ? ORDER BY page_no",
+        (accession,),
+    ).fetchall()
+    return {
+        "accession": accession,
+        "filename": filename,
+        "filing": dict(row) if row else {},
+        "pages": [{"page_no": p["page_no"], "image_path": p["image_path"], "text": p["text"]}
+                  for p in pages],
+        "points": points,
+    }
 
-    `index_pages` is the retriever's indexing callable — passed in rather than imported because
-    embedded Qdrant allows one client per path, so indexing must reuse the serving instance's.
 
-    Restoring is deliberately idempotent on accession, the same key ingestion uses everywhere:
-    a document already in the store is skipped, so this is safe to run on every start.
+def _write_bundle(store, data_dir, bundle: dict) -> bool:
+    """Replay an archived bundle into this container's store. No parsing, no embedding."""
+    from datetime import datetime, timezone
+
+    f = bundle.get("filing") or {}
+    pages = bundle.get("pages") or []
+    if not f or not pages:
+        return False
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with store._conn:
+        store._conn.execute("DELETE FROM pages WHERE accession = ?", (bundle["accession"],))
+        store._conn.execute(
+            "INSERT OR REPLACE INTO filings (accession, cik, ticker, form, filing_date,"
+            " primary_document, n_pages, ingested_at) VALUES (?,?,?,?,?,?,?,?)",
+            (f["accession"], f["cik"], f["ticker"], f["form"], f["filing_date"],
+             f["primary_document"], len(pages), now),
+        )
+        store._conn.executemany(
+            "INSERT INTO pages (accession, page_no, image_path, text, char_count)"
+            " VALUES (?,?,?,?,?)",
+            [(bundle["accession"], p["page_no"], p["image_path"], p["text"], len(p["text"]))
+             for p in pages],
+        )
+    return True
+
+
+def restore_uploads(
+    store, data_dir, index_pages, archive: UploadArchive | None = None,
+    import_points=None,
+) -> int:
+    """Bring archived uploads back into this container. Returns how many landed.
+
+    Prefers replaying the archived bundle — page rows plus already-computed vectors — which
+    needs no PDF parsing and no embedding model, so a large filing returns in seconds rather
+    than minutes. Falls back to full re-ingestion when a bundle is missing (an upload archived
+    before bundles existed, or a partial write).
+
+    Idempotent on accession, the same key ingestion uses everywhere, so it is safe to run on
+    every start. One unreadable document must not stop the rest from coming back.
     """
     archive = archive or UploadArchive()
     if not archive.enabled:
@@ -124,21 +212,30 @@ def restore_uploads(store, data_dir, index_pages, archive: UploadArchive | None 
     restored = 0
     with span("uploads.restore") as s:
         docs = archive.list_documents()
+        fast = slow = 0
         for doc in docs:
             if store.is_ingested(doc.accession):
                 continue
-            data = archive.fetch(doc.accession)
-            if not data:
-                continue
             try:
-                filing, _ = ingest_upload(data, doc.filename, store, data_dir)
-                index_pages(list(store.iter_pages_for(filing.accession)))
+                bundle = archive.fetch_bundle(doc.accession) if import_points else None
+                if bundle and _write_bundle(store, data_dir, bundle):
+                    import_points(bundle.get("points") or [])
+                    fast += 1
+                else:
+                    data = archive.fetch(doc.accession)
+                    if not data:
+                        continue
+                    filing, _ = ingest_upload(data, doc.filename, store, data_dir)
+                    index_pages(list(store.iter_pages_for(filing.accession)))
+                    slow += 1
                 restored += 1
             except Exception as e:
-                # One unreadable archived file must not stop the rest from coming back.
-                print(f"[uploads-archive] restore failed for {doc.accession}: {type(e).__name__}")
+                print(f"[uploads-archive] restore failed for {doc.accession}: {type(e).__name__}: {e}")
         s["archived"] = len(docs)
         s["restored"] = restored
+        s["from_bundle"] = fast
+        s["reingested"] = slow
     if restored:
-        print(f"[uploads-archive] restored {restored} document(s)")
+        print(f"[uploads-archive] restored {restored} document(s) "
+              f"({fast} from bundle, {slow} re-ingested)")
     return restored

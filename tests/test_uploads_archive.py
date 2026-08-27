@@ -141,3 +141,56 @@ def test_broken_backend_disables_itself_instead_of_raising():
     a = UploadArchive(bucket_name="b", client=_Exploding())
     assert a.save("acc", "f.pdf", b"x") is False   # returns False, does not raise
     assert a.enabled is False                       # and latches off after the first failure
+
+
+def test_bundle_restore_needs_no_embedding_and_no_pdf_parsing(tmp_path):
+    """The fast path: replay page rows and stored vectors instead of recomputing them.
+
+    Re-embedding a large filing on a serving CPU takes minutes and blocks the instance while it
+    happens — long enough that a returning user sees their document as missing.
+    """
+    from sightline.uploads_archive import build_bundle
+
+    a = _archive()
+    data = _pdf("Revenue 60,922 for the year")
+    acc = synthetic_accession(data)
+
+    # Container A: ingest once, then archive the derived state alongside the PDF.
+    src = MetadataStore(tmp_path / "a.db")
+    filing, _ = ingest_upload(data, "r.pdf", src, tmp_path / "a")
+    points = [{"id": "p1", "vector": [0.1, 0.2], "payload": {"accession": acc, "page_no": 1}}]
+    a.save(acc, "r.pdf", data)
+    a.save_bundle(acc, build_bundle(src, acc, "r.pdf", points))
+    src.close()
+
+    # Container B: empty. Restore must not touch the embedder or the PDF.
+    dst = MetadataStore(tmp_path / "b.db")
+    imported: list[dict] = []
+
+    def _no_embedding(pages):
+        raise AssertionError("re-ingestion path used — the bundle should have been replayed")
+
+    n = restore_uploads(dst, tmp_path / "b", _no_embedding, archive=a,
+                        import_points=lambda pts: imported.extend(pts))
+
+    assert n == 1
+    assert dst.is_ingested(acc)
+    assert imported == points                      # vectors replayed, not recomputed
+    page = dst.get_page(acc, 1)
+    assert page is not None and "60,922" in page.text
+    dst.close()
+
+
+def test_missing_bundle_falls_back_to_reingestion(tmp_path):
+    """Uploads archived before bundles existed must still come back."""
+    a = _archive()
+    data = _pdf("Net income 29,760")
+    acc = synthetic_accession(data)
+    a.save(acc, "old.pdf", data)                   # PDF only, no bundle
+
+    store = MetadataStore(tmp_path / "sightline.db")
+    indexed: list = []
+    n = restore_uploads(store, tmp_path, lambda pages: indexed.extend(pages), archive=a,
+                        import_points=lambda pts: None)
+    assert n == 1 and store.is_ingested(acc) and indexed
+    store.close()
