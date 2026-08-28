@@ -194,3 +194,15 @@ def test_missing_bundle_falls_back_to_reingestion(tmp_path):
                         import_points=lambda pts: None)
     assert n == 1 and store.is_ingested(acc) and indexed
     store.close()
+
+
+def test_listing_ignores_the_derived_bundle(tmp_path):
+    """The PDF is the document; its sibling .json.gz is derived state, not a second document."""
+    a = _archive()
+    data = _pdf("Revenue 1,234")
+    acc = synthetic_accession(data)
+    a.save(acc, "r.pdf", data)
+    a.save_bundle(acc, {"accession": acc, "filing": {}, "pages": [], "points": []})
+
+    docs = a.list_documents()
+    assert [d.accession for d in docs] == [acc]      # exactly one, not one-plus-a-bundle

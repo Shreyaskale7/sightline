@@ -86,6 +86,10 @@ class UploadArchive:
         try:
             out = []
             for blob in self._client.list_blobs(self.bucket_name, prefix=_PREFIX):
+                # The PDF is the document; the sibling .json.gz is its derived bundle. Listing
+                # both would invent a second document whose accession ends in ".json.gz".
+                if not blob.name.endswith(".pdf"):
+                    continue
                 accession = blob.name[len(_PREFIX):].removesuffix(".pdf")
                 meta = blob.metadata or {}
                 out.append(ArchivedDoc(accession, meta.get("filename") or f"{accession}.pdf"))

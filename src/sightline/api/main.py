@@ -174,6 +174,19 @@ def stats() -> dict:
     from ..ingest.store import MetadataStore
 
     out: dict = {"model": settings.llm_model, "uploads_bucket": settings.uploads_bucket}
+
+    # Archive reachability, reported rather than inferred. "The document didn't come back" has
+    # several very different causes — the client can't be built, the bucket lists nothing, the
+    # bundle is missing — and from outside they look identical.
+    try:
+        arch = _archive()
+        out["archive_enabled"] = arch.enabled
+        docs = arch.list_documents()
+        out["archived_documents"] = [
+            {"accession": d.accession, "filename": d.filename} for d in docs
+        ]
+    except Exception as e:
+        out["archive_error"] = f"{type(e).__name__}: {e}"
     try:
         with MetadataStore(settings.data_dir / "sightline.db") as store:
             rows = store._conn.execute(
