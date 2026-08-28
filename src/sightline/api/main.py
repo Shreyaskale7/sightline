@@ -106,10 +106,12 @@ def _warmup_target() -> None:
 
 
 def _boot_target() -> None:
-    # Warm first so the models are loaded, then restore: restoring indexes pages, which needs
-    # the retriever anyway, and a user arriving mid-restore still gets a warm corpus.
-    _warmup_target()
+    # Restore FIRST. Replaying archived vectors needs no embedding model, so it finishes in
+    # seconds — whereas warmup takes minutes on a cold container. Running it second meant a
+    # returning user's document appeared to be missing for the whole warmup window, which is
+    # indistinguishable from the upload having been lost.
     _restore_uploads_target()
+    _warmup_target()
 
 
 @app.on_event("startup")

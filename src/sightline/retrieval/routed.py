@@ -160,7 +160,10 @@ class RoutedRetriever:
 
         if not points:
             return 0
-        self._chunked._ensure()          # opens the collection handle without embedding anything
+        # Deliberately does NOT touch the embedding model. Upserting precomputed vectors needs
+        # only the Qdrant client, which is already open — so restoring uploads can run before
+        # (and independently of) model warmup, instead of queueing behind minutes of loading
+        # while a returning user sees their document as missing.
         self._client.upsert(
             self._chunked.collection,
             points=[
