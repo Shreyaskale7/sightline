@@ -206,3 +206,37 @@ def test_listing_ignores_the_derived_bundle(tmp_path):
 
     docs = a.list_documents()
     assert [d.accession for d in docs] == [acc]      # exactly one, not one-plus-a-bundle
+
+
+def test_bundle_restore_also_puts_the_pdf_back(tmp_path):
+    """Answering isn't enough — the cited page has to be showable.
+
+    Page images are rendered on demand from the source PDF. Restoring only text and vectors
+    produced a system that answered correctly while every citation 404'd, which defeats the
+    point of citing at all.
+    """
+    from sightline.ingest.rasterize import ensure_page_image
+    from sightline.uploads_archive import build_bundle
+
+    a = _archive()
+    data = _pdf("Revenue 60,922 for the year")
+    acc = synthetic_accession(data)
+
+    src = MetadataStore(tmp_path / "a.db")
+    ingest_upload(data, "r.pdf", src, tmp_path / "a")
+    a.save(acc, "r.pdf", data)
+    a.save_bundle(acc, build_bundle(src, acc, "r.pdf", []))
+    src.close()
+
+    dst_dir = tmp_path / "b"
+    dst = MetadataStore(tmp_path / "b.db")
+    restore_uploads(dst, dst_dir, lambda pages: None, archive=a, import_points=lambda p: None)
+
+    pdf = dst_dir / "pages" / acc.replace("-", "") / "filing.pdf"
+    assert pdf.exists(), "source PDF must be restored, or cited pages cannot render"
+
+    page = dst.get_page(acc, 1)
+    img = ensure_page_image(dst_dir / "pages" / acc.replace("-", "") / "p0001.png", page_no=1)
+    assert img is not None and img.exists()      # the cited page actually renders
+    assert page is not None
+    dst.close()

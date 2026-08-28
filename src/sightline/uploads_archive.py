@@ -193,6 +193,26 @@ def _write_bundle(store, data_dir, bundle: dict) -> bool:
     return True
 
 
+def _materialize_pdf(archive: "UploadArchive", data_dir, accession: str) -> bool:
+    """Put the source PDF back on disk so cited page images can be rendered from it.
+
+    Page images are derived data rendered on demand (ingest.rasterize.ensure_page_image), and
+    what they are derived *from* is this file. Restoring text and vectors alone produces a system
+    that answers correctly but cannot show you the page it cited.
+    """
+    from pathlib import Path
+
+    target = Path(data_dir) / "pages" / accession.replace("-", "") / "filing.pdf"
+    if target.exists():
+        return True
+    data = archive.fetch(accession)
+    if not data:
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return True
+
+
 def restore_uploads(
     store, data_dir, index_pages, archive: UploadArchive | None = None,
     import_points=None,
@@ -224,6 +244,11 @@ def restore_uploads(
                 bundle = archive.fetch_bundle(doc.accession) if import_points else None
                 if bundle and _write_bundle(store, data_dir, bundle):
                     import_points(bundle.get("points") or [])
+                    # The bundle restores text and vectors, which is enough to ANSWER — but a
+                    # cited page image is rendered from the PDF, so without it every citation
+                    # 404s and the evidence panel comes up empty. An answer whose evidence
+                    # can't be shown is the failure this whole project exists to avoid.
+                    _materialize_pdf(archive, data_dir, doc.accession)
                     fast += 1
                 else:
                     data = archive.fetch(doc.accession)
