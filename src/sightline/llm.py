@@ -106,6 +106,19 @@ class _OpenAICompatMessages:
         )
         self._last_call = 0.0
 
+    def _next_model(self, current: str) -> str | None:
+        """The next configured fallback after `current`, or None once they're exhausted.
+
+        Ordered, not random, so behaviour is reproducible: the same outage always degrades to
+        the same model, which keeps an eval run comparable with itself.
+        """
+        chain = [m.strip() for m in settings.llm_fallback_models.split(",") if m.strip()]
+        if current in chain:
+            rest = chain[chain.index(current) + 1:]
+        else:
+            rest = chain            # the primary failed; start at the top of the chain
+        return rest[0] if rest else None
+
     def _throttle(self, model: str) -> None:
         # Configured interval (e.g. Gemini free tier ~10 rpm -> 6s), with a floor for
         # OpenRouter `:free` models even when the setting is 0.
@@ -135,6 +148,15 @@ class _OpenAICompatMessages:
                     continue
                 raise
             self._last_call = time.monotonic()
+            if resp.status_code == 404:
+                # The model id no longer exists — a withdrawn model, not a transient fault.
+                # Retrying it is pointless; try the next configured one instead.
+                nxt = self._next_model(model)
+                if nxt:
+                    print(f"[llm] model '{model}' is gone (404) — falling back to '{nxt}'")
+                    model = nxt
+                    continue
+                resp.raise_for_status()
             if resp.status_code == 429:
                 # A short wait clears real pacing limits. If it doesn't, the allowance is spent —
                 # say so immediately rather than backing off for minutes into a generic error.

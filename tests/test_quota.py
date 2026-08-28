@@ -67,3 +67,38 @@ def test_message_prefers_the_providers_own_words():
     # Unparseable body must still yield something actionable, never an empty error.
     fallback = _quota_message(_Resp(429, None, text=""), "my-model")
     assert "my-model" in fallback and "reset" in fallback.lower()
+
+
+def test_404_falls_back_to_the_next_model(monkeypatch):
+    """A withdrawn model is not a transient fault — retrying it is pointless, so move on.
+
+    Free rosters churn: two models this project was pinned to were withdrawn within days, and
+    each time every answer failed until the config was edited by hand.
+    """
+    from sightline.config import settings
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr(settings, "llm_fallback_models", "model-b,model-c")
+    ok = _Resp(200, {"choices": [{"message": {"content": "hi"}}], "usage": {}})
+    m = _messages([_Resp(404, {"error": {"message": "no such model"}}), ok])
+    seen = []
+    inner = m._client.post
+
+    def _spy(*a, **k):
+        seen.append(k.get("json", {}).get("model"))
+        return inner(*a, **k)
+
+    m._client.post = _spy
+    out = m.create(model="model-a", max_tokens=10, messages=[])
+    assert out.content[0].text == "hi"
+    assert seen == ["model-a", "model-b"]      # tried the primary, then the first fallback
+
+
+def test_404_with_no_fallback_left_raises(monkeypatch):
+    from sightline.config import settings
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr(settings, "llm_fallback_models", "")
+    m = _messages([_Resp(404, {"error": {"message": "gone"}})] * 3)
+    with pytest.raises(httpx.HTTPStatusError):
+        m.create(model="model-a", max_tokens=10, messages=[])

@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = ""
     llm_model: str = "your-chat-model"
+    # Comma-separated models to try if `llm_model` is gone. Free rosters churn — two models this
+    # project was pinned to were withdrawn within days, and each time every answer 404'd until
+    # the config was changed by hand. A fallback turns that outage into a slower first call.
+    llm_fallback_models: str = ""
     vlm_model: str = "your-vision-model"
     router_model: str = "your-small-model"
     # Minimum seconds between LLM requests (free tiers cap requests/minute).
