@@ -12,7 +12,6 @@ class Settings(BaseSettings):
     # SEC EDGAR requires a User-Agent with a real name + email, or it returns 403.
     sec_user_agent: str = "Sightline Dev you@example.com"
 
-    qdrant_url: str = "http://localhost:6333"
     data_dir: Path = Path("./data")
 
     # Object-storage bucket for uploaded PDFs. A serving container's filesystem is ephemeral, so
@@ -38,8 +37,6 @@ class Settings(BaseSettings):
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_host: str = "http://localhost:3000"
-
-    monthly_budget_usd: float = 10.0
 
     @property
     def tracing_enabled(self) -> bool:

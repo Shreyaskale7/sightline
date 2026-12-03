@@ -1,7 +1,7 @@
 [project]
 name = "sightline"
 version = "0.1.0"
-description = "Visual-first document intelligence over SEC filings"
+description = "Document question answering over SEC filings, with page-level citations"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27",

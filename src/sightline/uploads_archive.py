@@ -24,6 +24,10 @@ from .observability import span
 _PREFIX = "uploads/"
 
 
+def _log_failure(action: str, e: Exception) -> None:
+    print(f"[uploads-archive] {action} failed: {type(e).__name__}: {e}")
+
+
 @dataclass
 class ArchivedDoc:
     accession: str
@@ -76,7 +80,7 @@ class UploadArchive:
             blob.upload_from_string(pdf_bytes, content_type="application/pdf")
             return True
         except Exception as e:
-            print(f"[uploads-archive] save failed for {accession}: {type(e).__name__}: {e}")
+            _log_failure(f"save for {accession}", e)
             return False
 
     def list_documents(self) -> list[ArchivedDoc]:
@@ -95,7 +99,7 @@ class UploadArchive:
                 out.append(ArchivedDoc(accession, meta.get("filename") or f"{accession}.pdf"))
             return out
         except Exception as e:
-            print(f"[uploads-archive] list failed: {type(e).__name__}: {e}")
+            _log_failure("list", e)
             return []
 
     def save_bundle(self, accession: str, bundle: dict) -> bool:
@@ -119,7 +123,7 @@ class UploadArchive:
             )
             return True
         except Exception as e:
-            print(f"[uploads-archive] bundle save failed for {accession}: {type(e).__name__}: {e}")
+            _log_failure(f"bundle save for {accession}", e)
             return False
 
     def fetch_bundle(self, accession: str) -> dict | None:
@@ -143,7 +147,7 @@ class UploadArchive:
             blob = bucket.blob(f"{_PREFIX}{accession}.pdf")
             return blob.download_as_bytes()
         except Exception as e:
-            print(f"[uploads-archive] fetch failed for {accession}: {type(e).__name__}: {e}")
+            _log_failure(f"fetch for {accession}", e)
             return None
 
 

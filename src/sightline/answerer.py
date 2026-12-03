@@ -95,13 +95,19 @@ class AnswerResult:
     abstained: bool = False
 
 
-def build_prompt(question: str, pages: Sequence[PageLike]) -> str:
-    """Assemble the prompt. Pure function -> easy to unit-test and to version later (M4)."""
+def _render_pages(pages: Sequence[PageLike]) -> str:
+    """Render pages as citation-tagged text blocks, shared by every prompt that pastes page
+    text in (answer/answer_cell/screen_cell/answer_diff all need the identical format)."""
     blocks = []
     for p in pages:
         header = f"--- PAGE [p:{p.accession}#{p.page_no}] ({p.ticker} {p.form}) ---"
         blocks.append(f"{header}\n{p.text[:_MAX_PAGE_CHARS]}")
-    return _PROMPT.format(abstain=_ABSTAIN_TOKEN, pages="\n\n".join(blocks), question=question)
+    return "\n\n".join(blocks)
+
+
+def build_prompt(question: str, pages: Sequence[PageLike]) -> str:
+    """Assemble the prompt. Pure function -> easy to unit-test and to version later (M4)."""
+    return _PROMPT.format(abstain=_ABSTAIN_TOKEN, pages=_render_pages(pages), question=question)
 
 
 def _encode_image(path: Path, page_no: int = 0, max_width: int = _MAX_IMAGE_WIDTH) -> str:
@@ -207,13 +213,9 @@ class Answerer:
         if not pages:
             return AnswerResult(answer="", citations=[], abstained=True)
         self._ensure_client()
-        blocks = []
-        for p in pages:
-            header = f"--- PAGE [p:{p.accession}#{p.page_no}] ({p.ticker} {p.form}) ---"
-            blocks.append(f"{header}\n{p.text[:_MAX_PAGE_CHARS]}")
         prompt = _CELL_PROMPT.format(
             company=company, question=question, abstain=_ABSTAIN_TOKEN,
-            pages="\n\n".join(blocks),
+            pages=_render_pages(pages),
         )
         with span("answer_cell", model=self.model, company=company, n_pages=len(pages)) as s:
             resp = self._client.messages.create(
@@ -239,12 +241,8 @@ class Answerer:
         if not pages:
             return False, AnswerResult(answer="", citations=[], abstained=True)
         self._ensure_client()
-        blocks = []
-        for p in pages:
-            header = f"--- PAGE [p:{p.accession}#{p.page_no}] ({p.ticker} {p.form}) ---"
-            blocks.append(f"{header}\n{p.text[:_MAX_PAGE_CHARS]}")
         prompt = _SCREEN_PROMPT.format(
-            company=company, question=question, pages="\n\n".join(blocks)
+            company=company, question=question, pages=_render_pages(pages)
         )
         with span("screen_cell", model=self.model, company=company, n_pages=len(pages)) as s:
             resp = self._client.messages.create(
@@ -276,20 +274,10 @@ class Answerer:
         if not old_pages or not new_pages:
             return AnswerResult(answer="", citations=[], abstained=True)
         self._ensure_client()
-
-        def _block(header: str, pages: Sequence[PageLike]) -> str:
-            out = [header]
-            for p in pages:
-                out.append(
-                    f"--- PAGE [p:{p.accession}#{p.page_no}] ({p.ticker} {p.form}) ---\n"
-                    f"{p.text[:_MAX_PAGE_CHARS]}"
-                )
-            return "\n\n".join(out)
-
         pages_text = (
-            _block(f"===== EARLIER FILING: {old_label} =====", old_pages)
-            + "\n\n"
-            + _block(f"===== LATER FILING: {new_label} =====", new_pages)
+            f"===== EARLIER FILING: {old_label} =====\n\n{_render_pages(old_pages)}"
+            "\n\n"
+            f"===== LATER FILING: {new_label} =====\n\n{_render_pages(new_pages)}"
         )
         prompt = _DIFF_PROMPT.format(
             company=company, topic=topic, old_label=old_label,

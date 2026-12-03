@@ -1,16 +1,17 @@
 # Architecture
 
 Sightline answers analyst-grade questions about SEC filings by retrieving and reasoning over
-**page images** rather than OCR'd text, and returns answers with page-level citations — or
+**page text**, and returns answers with page-level citations, shown on the page image — or
 abstains when the corpus can't support one. This document covers the system design and the
 reasoning behind the main choices. Measured results live in [`RESULTS.md`](RESULTS.md).
 
 ## Problem
 
 Financial filings (10-Ks, 10-Qs) are visually dense: nested tables, footnotes, multi-column
-layouts, charts. OCR-and-chunk pipelines mangle exactly those structures. Sightline keeps each
-page as an image so layout survives, and treats retrieval quality as a measured quantity rather
-than an assumption.
+layouts, charts. Text extraction can mangle those structures, so Sightline keeps the page as
+the unit of retrieval and citation, shows the original page as evidence, and treats retrieval
+quality as a measured quantity rather than an assumption. Visual (page-image) retrieval was
+tried and measured; it is not in the shipped configuration.
 
 ## Pipeline
 

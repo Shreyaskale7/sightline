@@ -9,6 +9,7 @@ response, so the demo shows its work.
 from __future__ import annotations
 
 import threading
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, UploadFile
@@ -55,17 +56,12 @@ def _get_retriever():
     return _retriever
 
 
-_archive_singleton = None
-
-
+@lru_cache(maxsize=1)
 def _archive():
     """One archive client, built lazily — importing must never require cloud credentials."""
-    global _archive_singleton
-    if _archive_singleton is None:
-        from ..uploads_archive import UploadArchive
+    from ..uploads_archive import UploadArchive
 
-        _archive_singleton = UploadArchive()
-    return _archive_singleton
+    return UploadArchive()
 
 
 def _restore_uploads_target() -> None:
@@ -586,7 +582,7 @@ def query(req: QueryRequest) -> QueryResponse:
     """Pipeline: retrieve top-k pages -> answer from their text -> verify citations.
 
     The verifier (M3 floor) guarantees no uncited or falsely-cited answer leaves the API.
-    M2 switches the answer step to page IMAGES once the ablation proves the visual index.
+    Page images are evidence only: visual retrieval did not earn a place in the ablation.
     Each stage runs inside a `span(...)` so the whole request is one trace.
     """
     import time
